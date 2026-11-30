@@ -4,13 +4,13 @@ const polls={
  tattoo:['What should your briefing prioritize at arrival?','Describe the tattoo and its uncertainty.','Coordinate the effort to locate records.','Clarify the applicable emergency protocol.'],
  oregon:['What should your response to the family emphasize first?','Acknowledge the concern they are raising.','Explain who may make the request in Oregon.','Offer a conversation about care and comfort.']
 };
-for(let n=1;n<=13;n++)$('room').add(new Option(n,n));
 for(const [k,p] of Object.entries(polls))$('poll').add(new Option(p[0],k));
 function updateText(id, value) {
  const element = $(id);
  if (element.textContent !== value) element.textContent = value;
 }
 
+let pendingStatus, joining = false;
 let state,auth='',rendered='',audioRoom,track,wantsTalk=false,held=false,latched=false,audioGeneration=0,busy=false;
 async function api(action,data={}){
  const r=await fetch('/api/classroom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data,key:auth})});if(!r.headers.get('content-type')?.includes('json'))throw Error('The live meeting requires the deployed classroom service.');
@@ -33,8 +33,33 @@ function render(s){
  if (hadTeamFocus && $('team').hidden) $('code').focus();
  $('dashboard').hidden=!s.admin;if(s.admin){updateText('phase', 'Meeting status: ' + s.phase);$('teams').replaceChildren(...s.teams.map(t=>{const li=document.createElement('li');li.textContent='Team '+t.room+' · '+t.joined+' joined · '+t.voted+' voted';return li}));$('start').disabled=!!active;$('close').disabled=s.phase!=='open';$('end').disabled=!active;$('open').disabled=!active||s.phase==='open'||s.completed.includes($('poll').value)}
 }
-async function run(action,data){if(busy)return;busy=true;try{render(await api(action,data));updateText('message', '')}catch(e){updateText('message', e.message)}finally{busy=false}}
-$('joinform').onsubmit=e=>{e.preventDefault();run('join',{room:+$('room').value,name:$('name').value,code:$('code').value})};
+async function run(action, data, background = false) {
+ if (busy) return;
+ busy = true;
+ try {
+  render(await api(action, data));
+  if (!background) updateText('message', '');
+ } catch (error) {
+  if (!background) updateText('message', error.message);
+ } finally {
+  busy = false;
+ }
+}
+
+$('joinform').onsubmit = async event => {
+ event.preventDefault();
+ if (joining) return;
+ joining = true;
+ try {
+  // Let any in-flight status request establish the cookie before joining.
+  await pendingStatus;
+  if (!state?.me || state.phase === 'ended') {
+   await run('join', {name: $('name').value, code: $('code').value});
+  }
+ } finally {
+  joining = false;
+ }
+};
 $('ballot').onsubmit=e=>{e.preventDefault();run('vote',{session:state.session,poll:state.poll,choice:Number(new FormData(e.target).get('answer'))})};
 $('unlock').onclick=()=>{auth=$('key').value;$('key').value='';run('status')};$('poll').onchange=()=>state&&render(state);
 for(const a of ['start','open','close','end'])$(a).onclick=()=>{if(a==='end'&&!confirm('End this meeting for all teams?'))return;run(a,{poll:$('poll').value})};
@@ -74,4 +99,7 @@ window.addEventListener('blur', muteOnLeave);
 document.addEventListener('visibilitychange', () => {
  if (document.hidden) muteOnLeave();
 });
-run('status');setInterval(()=>{if(!document.hidden)run('status')},3500);
+pendingStatus = run('status');
+setInterval(() => {
+ if (!document.hidden && !joining && !busy) pendingStatus = run('status', undefined, true);
+}, 3500);

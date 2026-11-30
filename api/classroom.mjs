@@ -1,9 +1,12 @@
-import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
+import {createHmac,randomInt,randomUUID,timingSafeEqual} from 'node:crypto';
 const env=process.env;
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length>0&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const sign=(text,key)=>createHmac('sha256',key).update(text).digest('base64url');
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
 function error(status,message){throw Object.assign(new Error(message),{status})}
+const roomCapacities = [...Array(12).fill(3), 4];
+const maxWriteAttempts = 64;
+
 export function change(s,action,data,id,admin){
  if(action==='start'){
   if(!admin)error(403,'Instructor access required.');
@@ -13,11 +16,20 @@ export function change(s,action,data,id,admin){
  if(!s.session||s.phase==='ended')error(409,'Waiting for the instructor to start a meeting.');
  if(action==='join'){
   if(s.members[id])return s;
-  const room=Number(data.room),name=String(data.name||'').trim().slice(0,40);
-  if(!Number.isInteger(room)||room<1||room>13)error(400,'Choose a team from 1 to 13.');
-  const seat=Object.values(s.members).filter(m=>m.room===room).length+1;
-  if(seat>(room===13?4:3))error(409,'This team is full. Ask your instructor for a team number.');
-  s.members[id]={room,seat,name:name||'Seat '+seat};return s;
+  const counts = roomCapacities.map(() => 0);
+  for (const member of Object.values(s.members)) counts[member.room - 1]++;
+
+  const available = counts.map((count, index) => ({room: index + 1, count}))
+   .filter(({room, count}) => count < roomCapacities[room - 1]);
+  if (!available.length) error(409, 'This meeting is full. All 40 seats are assigned. Contact your instructor.');
+
+  const smallest = Math.min(...available.map(({count}) => count));
+  const candidates = available.filter(({count}) => count === smallest);
+  const {room, count} = candidates[randomInt(candidates.length)];
+  const seat = count + 1;
+  const name = String(data.name || '').trim().slice(0, 40);
+  s.members[id] = {room, seat, name: name || 'Seat ' + seat};
+  return s;
  }
  if(action==='vote'){
   if(!s.members[id]||s.phase!=='open'||data.poll!==s.poll||data.session!==s.session)error(409,'This ballot is unavailable.');
@@ -53,7 +65,7 @@ export default async function handler(req,res){
  const admin=same(data.key,key);const action=data.action;
  const url=env.SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/hcmn441_live_session?id=eq.1';
  const headers={apikey:env.SUPABASE_SERVICE_ROLE_KEY,Authorization:'Bearer '+env.SUPABASE_SERVICE_ROLE_KEY,'Content-Type':'application/json'};
- for(let attempt=0;attempt<12;attempt++){
+ for(let attempt=0;attempt<maxWriteAttempts;attempt++){
   const r=await fetch(url,{headers});if(!r.ok)error(503,'Classroom database unavailable.');
   const row=(await r.json())[0];if(!row)error(503,'Install the classroom schema.');
   const s=row.state;
@@ -66,6 +78,9 @@ export default async function handler(req,res){
    const body=encode({alg:'HS256',typ:'JWT'})+'.'+encode({iss:env.LIVEKIT_API_KEY,sub:id,name:m.name,nbf:now-5,exp:now+900,video:{roomJoin:true,room:'hcmn441-'+s.session+'-'+m.room,canPublish:true,canPublishSources:['microphone'],canSubscribe:true,canPublishData:false}});
    return res.json({url:env.LIVEKIT_URL,token:body+'.'+sign(body,env.LIVEKIT_API_SECRET)});
   }
+  // A retry with the same cookie already has a seat and needs no write.
+  if (action === 'join' && s.members[id] && s.phase !== 'ended') return res.json(view(s,id,admin));
+  // Recalculate the smallest teams after a concurrent update wins the write.
   const updated=change(s,action,data,id,admin);
   const w=await fetch(url+'&revision=eq.'+row.revision,{method:'PATCH',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify({state:updated,revision:row.revision+1})});
   if(!w.ok)error(503,'Unable to save classroom change.');

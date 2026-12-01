@@ -5,6 +5,7 @@ const sign=(text,key)=>createHmac('sha256',key).update(text).digest('base64url')
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
 function error(status,message){throw Object.assign(new Error(message),{status})}
 const roomCapacities = [...Array(12).fill(3), 4];
+const pollSizes = new Map([['family', 3], ['tattoo', 3], ['oregon', 3], ['paperBefore', 4], ['paperAfter', 4]]);
 const maxWriteAttempts = 64;
 
 export function change(s,action,data,id,admin){
@@ -33,11 +34,11 @@ export function change(s,action,data,id,admin){
  }
  if(action==='vote'){
   if(!s.members[id]||s.phase!=='open'||data.poll!==s.poll||data.session!==s.session)error(409,'This ballot is unavailable.');
-  if(!Number.isInteger(data.choice)||data.choice<0||data.choice>2)error(400,'Choose one answer.');
+  if(!Number.isInteger(data.choice)||data.choice<0||data.choice >= pollSizes.get(s.poll))error(400,'Choose one answer.');
   (s.votes[s.poll]??={})[id]=data.choice;return s;
  }
  if(!admin)error(403,'Instructor access required.');
- if(action==='open'&&['family','tattoo','oregon'].includes(data.poll)&&!s.votes[data.poll]&&s.phase!=='open'){
+ if(action==='open'&&pollSizes.has(data.poll)&&!s.votes[data.poll]&&s.phase!=='open'){
   s.phase='open';s.poll=data.poll;s.votes[s.poll]={};return s;
  }
  if(action==='close'&&s.phase==='open'){s.phase='closed';return s}
@@ -46,7 +47,7 @@ export function change(s,action,data,id,admin){
 }
 export function view(s,id,admin){
  const me=s.members[id],votes=s.votes[s.poll]||{};
- const tally=[0,0,0];for(const c of Object.values(votes))tally[c]++;
+ const tally=Array(pollSizes.get(s.poll) ?? 3).fill(0);for(const c of Object.values(votes))tally[c]++;
  return {session:s.session,phase:s.phase,poll:s.poll,admin,me,ballot:votes[id],completed:Object.keys(s.votes),
  roster:me?Object.values(s.members).filter(m=>m.room===me.room):[],
  teams:admin?Array.from({length:13},(_,i)=>({room:i+1,joined:Object.values(s.members).filter(m=>m.room===i+1).length,voted:Object.keys(votes).filter(k=>s.members[k]?.room===i+1).length})):undefined,

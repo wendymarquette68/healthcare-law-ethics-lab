@@ -1,10 +1,14 @@
 const $=id=>document.getElementById(id);
+const paperTrail = ["Which ONE of these can staff act on right now?","a signed MOLST form","Mr. Ellis's written ventilation instruction","a Do Not Resuscitate tattoo","a relative saying \"he already decided.\""];
+const roundNames = {paperBefore:'Paper trail: before',paperAfter:'Paper trail: after'};
 const polls={
+ paperBefore:paperTrail,
+ paperAfter:paperTrail,
  family:['Which question should the administrator ask first?','What did Mr. Ellis mean by recovery?','Which findings support the current prognosis?','What concerns have the siblings raised?'],
  tattoo:['What should your briefing prioritize at arrival?','Describe the tattoo and its uncertainty.','Coordinate the effort to locate records.','Clarify the applicable emergency protocol.'],
  oregon:['What should your response to the family emphasize first?','Acknowledge the concern they are raising.','Explain who may make the request in Oregon.','Offer a conversation about care and comfort.']
 };
-for(const [k,p] of Object.entries(polls))$('poll').add(new Option(p[0],k));
+for(const [k,p] of Object.entries(polls))$('poll').add(new Option(roundNames[k] || p[0],k));
 function updateText(id, value) {
  const element = $(id);
  if (element.textContent !== value) element.textContent = value;
@@ -28,6 +32,16 @@ function render(s){
  if(rendered!==token){rendered=token;$('choices').replaceChildren();p.slice(1).forEach((v,i)=>{const l=document.createElement('label'),r=document.createElement('input');r.type='radio';r.name='answer';r.value=i;r.required=true;r.checked=s.ballot===i;l.append(r,' '+v);$('choices').append(l)})}
  $('ballot').hidden=!s.me||s.phase!=='open';updateText('receipt', s.ballot != null ? 'Your saved vote: ' + p[s.ballot + 1] : '');
  updateText('results', s.tally ? 'Class results: ' + s.tally.map((count, index) => p[index + 1] + ' ' + count + (count === 1 ? ' vote' : ' votes')).join(' • ') : '');
+ if (s.tally && roundNames[s.poll]) {
+   const key = 'hcmn441.paper.before.' + s.session;
+   try {
+     if (s.poll === 'paperBefore') localStorage.setItem(key, JSON.stringify(s.tally));
+     if (s.poll === 'paperAfter') {
+       const before = JSON.parse(localStorage.getItem(key));
+       if (Array.isArray(before)) updateText('results', 'Before and after (votes). ' + paperTrail.slice(1).map((label,i)=>label + ': ' + before[i] + ' before, ' + s.tally[i] + ' after').join('. '));
+     }
+   } catch { /* The current round remains visible when storage is unavailable. */ }
+ }
  if (hadJoinFocus && !$('team').hidden) $('heading').focus();
  if (hadBallotFocus && $('ballot').hidden) $('prompt').focus();
  if (hadTeamFocus && $('team').hidden) $('code').focus();
